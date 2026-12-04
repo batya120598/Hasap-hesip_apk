@@ -1,53 +1,17 @@
-name: Build Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
+name: Build APK
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - name: Build with Buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        id: buildozer
         with:
-          python-version: "3.11"
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk python3-pip \
-            autoconf automake autopoint m4 libtool libtool-bin pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
-            cmake libffi-dev libssl-dev patch
-
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          pip install "cython<3.0" buildozer
-
-      - name: Build APK with Buildozer
-        run: |
-          mkdir -p "$HOME/bin"
-          printf '%s\n' \
-            '#!/usr/bin/env bash' \
-            'if /usr/bin/autoreconf -I /usr/share/aclocal "$@"; then exit 0; fi' \
-            'aclocal -I /usr/share/aclocal -I m4 --force && autoconf --force && automake --add-missing --copy --force' \
-            > "$HOME/bin/autoreconf"
-          chmod +x "$HOME/bin/autoreconf"
-          export PATH="$HOME/bin:$PATH"
-          buildozer android debug
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+          command: buildozer android debug
+          buildozer_version: stable
+      - uses: actions/upload-artifact@v4
         with:
-          name: finance-apk
-          path: bin/*.apk
-          
+          name: apk
+          path: ${{ steps.buildozer.outputs.filename }}
