@@ -36,15 +36,11 @@ jobs:
       - name: Build APK with Buildozer
         run: |
           mkdir -p "$HOME/bin"
-          cat <<'EOF' > "$HOME/bin/autoreconf"
-#!/usr/bin/env bash
-if /usr/bin/autoreconf -I /usr/share/aclocal "$@"; then
-  exit 0
-fi
-aclocal -I /usr/share/aclocal -I m4 --force && \
-autoconf --force && \
-automake --add-missing --copy --force
-EOF
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'if /usr/bin/autoreconf -I /usr/share/aclocal "$@"; then exit 0; fi' \
+            'aclocal -I /usr/share/aclocal -I m4 --force && autoconf --force && automake --add-missing --copy --force' \
+            > "$HOME/bin/autoreconf"
           chmod +x "$HOME/bin/autoreconf"
           export PATH="$HOME/bin:$PATH"
           buildozer android debug
