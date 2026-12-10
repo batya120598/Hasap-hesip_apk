@@ -22,7 +22,7 @@ LANGS = {
         "cancel": "Ýatyr", "after": "Galyndy", "n_hint": "Bellik ýazyň...", "n_add": "Goş",
         "empty": "Amal ýok", "all": "Ähli amallar", "edit": "Üýtget", "del": "Poz",
         "pdf": "PDF hasabat", "pdf_ok": "PDF taýýarlandy:\n", "search_hint": "Bellik ýa-da kategoriýa boýunça gözle...",
-        "close": "Ýap",
+        "close": "Ýap", "ask_del": "Hasaby we ähli ýazgylaryny pozmalymy?",
     },
     "RU": {
         "app": "Доход Расход", "acc": "Счета", "add_new": "Добавить новую", "hint_acc": "Название новой",
@@ -34,7 +34,7 @@ LANGS = {
         "cancel": "Отмена", "after": "Баланс", "n_hint": "Заметка...", "n_add": "Добавить",
         "empty": "Операций нет", "all": "Все операции", "edit": "Изменить", "del": "Удалить",
         "pdf": "Сохранить PDF", "pdf_ok": "PDF сохранён:\n", "search_hint": "Поиск по комментарию или категории...",
-        "close": "Закрыть",
+        "close": "Закрыть", "ask_del": "Удалить счёт и все его записи?",
     },
     "EN": {
         "app": "Income Expense", "acc": "Accounts", "add_new": "Add New", "hint_acc": "New account name",
@@ -46,7 +46,7 @@ LANGS = {
         "cancel": "Cancel", "after": "Balance", "n_hint": "Note...", "n_add": "Add",
         "empty": "No transactions", "all": "All Transactions", "edit": "Edit", "del": "Delete",
         "pdf": "Save PDF", "pdf_ok": "PDF saved:\n", "search_hint": "Search comment or category...",
-        "close": "Close",
+        "close": "Close", "ask_del": "Delete account and all its records?",
     },
 }
 CAT_INC = {"TM": ["Söwda", "Aýlyk", "Bergi", "Beýleki"], "RU": ["Продажи", "Зарплата", "Долг", "Прочее"], "EN": ["Sales", "Salary", "Debt", "Other"]}
@@ -156,6 +156,22 @@ class Database:
         self.conn.commit()
         r = self.cur.execute("SELECT id FROM accounts WHERE name=?", (name,)).fetchone()
         return r["id"] if r else None
+
+    def rename_account(self, acc_id, name):
+        name = name.strip()
+        if not name:
+            return False
+        try:
+            self.cur.execute("UPDATE accounts SET name=? WHERE id=?", (name, acc_id))
+            self.conn.commit()
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
+    def del_account(self, acc_id):
+        for table, col in (("transactions", "account_id"), ("notes", "account_id"), ("accounts", "id")):
+            self.cur.execute(f"DELETE FROM {table} WHERE {col}=?", (acc_id,))
+        self.conn.commit()
 
     def add_tx(self, acc_id, tx_type, amount, cat, pay, comment=""):
         dt = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -525,7 +541,7 @@ class FinanceScreen(BoxLayout):
 
         filename = f"report_{self.ym()}_{self.acc_id or 0}.pdf"
         saved_path = None
-        for d in ("/storage/emulated/0/Download", os.getcwd()):
+        for d in ("/storage/emulated/0/Download", App.get_running_app().user_data_dir):
             try:
                 if os.path.isdir(d) and os.access(d, os.W_OK):
                     full_p = os.path.join(d, filename)
@@ -536,7 +552,7 @@ class FinanceScreen(BoxLayout):
                 continue
 
         if not saved_path:
-            saved_path = os.path.join(os.getcwd(), filename)
+            saved_path = os.path.join(App.get_running_app().user_data_dir, filename)
             write_simple_pdf(saved_path, lines)
 
         p_box = BoxLayout(orientation="vertical", padding="10dp", spacing="10dp")
@@ -571,8 +587,46 @@ class FinanceScreen(BoxLayout):
         for a in self.db.accounts():
             b = Button(text=a["name"], size_hint_y=None, height="42dp", background_normal="", background_color=(0.85, 0.92, 1, 1) if a["id"] == self.acc_id else WHITE, color=DARK)
             b.bind(on_release=lambda _, aid=a["id"]: (setattr(self, "acc_id", aid), p.dismiss(), self.refresh()))
-            al.add_widget(b)
+            row_a = BoxLayout(size_hint_y=None, height="42dp", spacing="4dp")
+            row_a.add_widget(b)
+            be = Button(text=tr["edit"], size_hint_x=None, width="76dp", background_normal="", background_color=(0.82, 0.91, 1, 1), color=BLUE_D, font_size="11sp", bold=True)
+            be.bind(on_release=lambda _, aid=a["id"], n=a["name"]: (p.dismiss(), self.popup_rename(aid, n)))
+            bd = Button(text=tr["del"], size_hint_x=None, width="64dp", background_normal="", background_color=(0.96, 0.84, 0.84, 1), color=RED, font_size="11sp", bold=True)
+            bd.bind(on_release=lambda _, aid=a["id"], n=a["name"]: (p.dismiss(), self.popup_del_account(aid, n)))
+            row_a.add_widget(be); row_a.add_widget(bd)
+            al.add_widget(row_a)
         sc.add_widget(al); c.add_widget(sc); p.open()
+
+    def popup_rename(self, acc_id, name):
+        tr = self.t()
+        c = BoxLayout(orientation="vertical", padding="8dp", spacing="8dp")
+        p = Popup(title=tr["edit"], content=c, size_hint=(0.9, 0.4))
+        inp = TextInput(text=name, multiline=False, size_hint_y=None, height="40dp")
+        ar = BoxLayout(size_hint_y=None, height="42dp", spacing="6dp")
+        b_no = Button(text=tr["cancel"], background_normal="", background_color=WHITE, color=DARK, bold=True)
+        b_ok = Button(text=tr["save"], background_normal="", background_color=GREEN, color=WHITE, bold=True)
+        def save(*_):
+            # empty or already used name: keep the window open
+            if self.db.rename_account(acc_id, inp.text):
+                p.dismiss(); self.refresh()
+        b_no.bind(on_release=lambda *_: p.dismiss()); b_ok.bind(on_release=save)
+        ar.add_widget(b_no); ar.add_widget(b_ok)
+        c.add_widget(inp); c.add_widget(ar)
+        p.open()
+
+    def popup_del_account(self, acc_id, name):
+        tr = self.t()
+        c = BoxLayout(orientation="vertical", padding="8dp", spacing="8dp")
+        p = Popup(title=name, content=c, size_hint=(0.9, 0.4))
+        c.add_widget(Label(text=tr["ask_del"], color=WHITE, font_size="13sp"))
+        ar = BoxLayout(size_hint_y=None, height="42dp", spacing="6dp")
+        b_no = Button(text=tr["cancel"], background_normal="", background_color=WHITE, color=DARK, bold=True)
+        b_ok = Button(text=tr["del"], background_normal="", background_color=RED, color=WHITE, bold=True)
+        b_no.bind(on_release=lambda *_: p.dismiss())
+        b_ok.bind(on_release=lambda *_: (self.db.del_account(acc_id), p.dismiss(), self.refresh()))
+        ar.add_widget(b_no); ar.add_widget(b_ok)
+        c.add_widget(ar)
+        p.open()
 
     def popup_tx(self, tx_type):
         tr = self.t()
@@ -668,8 +722,11 @@ class FinanceScreen(BoxLayout):
 
 
 class IncomeExpenseApp(App):
-    def build(self): return FinanceScreen(Database())
+    def build(self):
+        os.makedirs(self.user_data_dir, exist_ok=True)
+        return FinanceScreen(Database(os.path.join(self.user_data_dir, "finance_v3.db")))
 
 
 if __name__ == "__main__":
     IncomeExpenseApp().run()
+        
